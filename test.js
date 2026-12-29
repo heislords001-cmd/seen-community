@@ -43,6 +43,7 @@ const cookieOf = r => (r.headers['set-cookie'] || [''])[0].split(';')[0];
   assert(r.status === 200 && r.body.includes('Create together'), 'landing loads');
   assert(r.body.includes('2349122318512'), 'WhatsApp contact uses the new number');
   assert(!r.body.includes('2349030907173'), 'old studio number is gone');
+  assert(!r.body.includes('id="theme"') && !r.body.includes('seenTheme'), 'no light/dark mode toggle, dark only');
   r = await req('GET', '/signup');
   assert(r.status === 200 && r.body.includes('Get in'), 'signup page loads');
   r = await req('GET', '/login');

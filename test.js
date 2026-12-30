@@ -53,7 +53,7 @@ const cookieOf = r => (r.headers['set-cookie'] || [''])[0].split(';')[0];
   r = await req('GET', '/spotlight');
   assert(r.status === 200 && r.body.includes('Open to everyone'), 'public spotlight loads signed out');
   assert(r.body.includes('not a member of SEEN'), 'copy says site member is not SEEN member');
-  assert(!r.body.includes('Join SEEN'), 'no Join SEEN CTA anywhere');
+  assert(r.body.includes('Apply to join SEEN'), 'apply to join SEEN flow is in the page');
   r = await req('GET', '/api/posts');
   assert(JSON.parse(r.body).posts.length === 0, 'board starts empty');
   r = await req('GET', '/api/me');
@@ -189,6 +189,100 @@ const cookieOf = r => (r.headers['set-cookie'] || [''])[0].split(';')[0];
   assert(r.status === 200, 'admin edits and spotlights a member post');
   r = await req('POST', '/api/admin/login', { password: 'wrong' });
   assert(r.status === 401, 'admin wrong password rejected');
+
+  /* SEEN membership: apply, review, probation, invite codes */
+  r = await req('POST', '/api/auth/signup', {
+    name: 'Chidi Lens', email: 'chidi@example.com', password: 'correct-horse-4',
+    role: 'creator', craft: 'Photographer',
+  });
+  const chidi = cookieOf(r);
+  assert(JSON.parse(r.body).user.membership === 'none', 'new account is not a SEEN member');
+  r = await req('PATCH', '/api/me', { membership: 'member' }, chidi);
+  assert(JSON.parse(r.body).user.membership === 'none', 'client cannot self-promote to member');
+  r = await req('POST', '/api/membership/apply', {
+    craft: 'Photographer', links: [], location: 'Nsukka', why: 'I want to build with creatives.',
+    available: true, rules: true,
+  }, chidi);
+  assert(r.status === 400, 'application needs a work link');
+  r = await req('POST', '/api/membership/apply', {
+    craft: 'Photographer', links: ['https://example.com/chidi'],
+    socials: { instagram: '@chidi' }, location: 'Nsukka, UNN',
+    why: 'I want to build with creatives every week.', available: true, rules: true,
+  }, chidi);
+  assert(r.status === 201 && JSON.parse(r.body).user.membership === 'pending', 'application lands pending');
+  r = await req('POST', '/api/membership/apply', {
+    craft: 'Photographer', links: ['https://example.com/chidi'], location: 'Nsukka',
+    why: 'I want to build with creatives every week.', available: true, rules: true,
+  }, chidi);
+  assert(r.status === 409, 'no duplicate application while pending');
+  r = await req('GET', '/api/me', null, chidi);
+  const chidiId = JSON.parse(r.body).user.id;
+  r = await req('POST', '/api/admin/applications/' + chidiId, { action: 'approve' }, chidi);
+  assert(r.status === 401, 'non-admin cannot approve applications');
+  r = await req('GET', '/api/admin/applications', null, admin);
+  assert(JSON.parse(r.body).applications.some(x => x.id === chidiId && x.membership === 'pending'),
+    'admin queue lists the application');
+  r = await req('POST', '/api/admin/applications/' + chidiId, { action: 'approve' }, admin);
+  assert(JSON.parse(r.body).user.membership === 'probation', 'approve puts applicant on probation');
+  r = await req('POST', '/api/posts/' + postId + '/comments', { body: 'Clean light. Watch the background.' }, chidi);
+  assert(JSON.parse(r.body).user.membership === 'probation', 'critique alone does not finish probation');
+  assert(JSON.parse(r.body).user.membership_progress.critique === true, 'probation critique progress tracked');
+  r = await req('POST', '/api/posts', { title: 'Chidi first drop', media_type: 'text' }, chidi);
+  assert(JSON.parse(r.body).user.membership === 'member', 'critique plus drop promotes to full member');
+  r = await req('GET', '/api/posts');
+  assert(JSON.parse(r.body).posts.some(x => x.author_name === 'Chidi Lens' && x.author_membership === 'member'),
+    'member badge data rides on posts');
+
+  r = await req('POST', '/api/auth/signup', {
+    name: 'Dara Cut', email: 'dara@example.com', password: 'correct-horse-5',
+    role: 'viewer', interests: ['Editor'],
+  });
+  const dara = cookieOf(r);
+  r = await req('POST', '/api/membership/apply', {
+    craft: 'Editor', links: ['https://example.com/dara'], location: 'Enugu',
+    why: 'I cut video and want a team.', available: true, rules: true,
+  }, dara);
+  assert(r.status === 201, 'viewer can apply as a creator');
+  const daraId = JSON.parse(r.body).user.id;
+  r = await req('POST', '/api/admin/applications/' + daraId,
+    { action: 'waitlist', note: 'Strong start. Drop more work first.' }, admin);
+  assert(JSON.parse(r.body).user.membership === 'waitlisted', 'admin waitlists applicant');
+  r = await req('GET', '/api/me', null, dara);
+  assert(JSON.parse(r.body).user.review_note.includes('Drop more work'), 'waitlist note reaches applicant');
+  r = await req('POST', '/api/admin/applications/' + daraId,
+    { action: 'reject', note: 'Not yet. Reapply with finished work.' }, admin);
+  assert(JSON.parse(r.body).user.membership === 'rejected', 'admin rejects from waitlist');
+  r = await req('POST', '/api/membership/apply', {
+    craft: 'Editor', links: ['https://example.com/dara2'], location: 'Enugu',
+    why: 'I cut video and want a team, weekly.', available: true, rules: true,
+  }, dara);
+  assert(r.status === 201 && JSON.parse(r.body).user.membership === 'pending', 'rejected applicant can reapply');
+  r = await req('GET', '/api/membership/members', null, dara);
+  assert(r.status === 403, 'member area blocked before approval');
+
+  r = await req('POST', '/api/admin/invites', null, admin);
+  assert(r.status === 201 && JSON.parse(r.body).code.startsWith('SEEN-'), 'admin generates invite code');
+  const inviteCode = JSON.parse(r.body).code;
+  r = await req('POST', '/api/auth/signup', {
+    name: 'Eve Founder', email: 'eve@example.com', password: 'correct-horse-6',
+    role: 'viewer', interests: ['Designer'],
+  });
+  const eve = cookieOf(r);
+  r = await req('POST', '/api/membership/redeem', { code: inviteCode, craft: 'Designer' }, eve);
+  assert(JSON.parse(r.body).user.membership === 'probation', 'invite code lands on probation');
+  assert(JSON.parse(r.body).user.role === 'creator', 'invite redemption makes viewer a creator');
+  r = await req('POST', '/api/membership/redeem', { code: inviteCode, craft: 'Editor' }, dara);
+  assert(r.status === 400, 'invite code cannot be reused');
+  r = await req('POST', '/api/admin/settings', { whatsapp_invite: 'https://example.com/nope' }, admin);
+  assert(r.status === 400, 'whatsapp invite must be a group link');
+  r = await req('POST', '/api/admin/settings',
+    { whatsapp_invite: 'https://chat.whatsapp.com/testinvite' }, admin);
+  assert(r.status === 200, 'admin sets members whatsapp invite');
+  r = await req('GET', '/api/membership/members', null, eve);
+  assert(JSON.parse(r.body).whatsapp_invite.includes('chat.whatsapp.com'), 'members see whatsapp invite');
+  assert(JSON.parse(r.body).members.some(m => m.name === 'Chidi Lens'), 'member directory lists members');
+  r = await req('GET', '/api/admin/applications', null, admin);
+  assert(JSON.parse(r.body).invites.some(i => i.used === true), 'admin sees used invite codes');
 
   /* role switch unlocks dropping */
   r = await req('PATCH', '/api/me', { role: 'creator', craft: 'Photographer' }, bola);

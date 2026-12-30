@@ -37,3 +37,15 @@ npm test
 Uploads save in Postgres and show on the board at once.
 Max file size 3.5MB. For big video, post a link.
 No email verification or password reset email is wired up yet.
+
+## SEEN membership
+A site account is not SEEN membership. Creators and viewers apply from
+their dashboard (craft, work links, socials, location or school, why,
+weekly availability, rules). Admin reviews at `/admin`: Approve,
+Waitlist or Reject with an optional note. Approved applicants are on
+probation until they give 1 critique on someone else work and drop
+1 piece of their own, then they become full SEEN members with a badge
+and the member area (weekly rhythm, shared pages, member directory).
+Admin can also generate single-use invite codes for founding fellows
+(skips the queue, lands on probation) and set the members WhatsApp
+group invite link, shown only to probation and full members.
